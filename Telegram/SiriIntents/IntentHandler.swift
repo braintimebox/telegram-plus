@@ -188,7 +188,9 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
         
         let appGroupName = BuildConfig.appGroupName(forBaseAppBundleId: baseAppBundleId) ?? "group.\(baseAppBundleId)"
         try! PasscodeEnvironment.shared.configure(PasscodeConfiguration(appGroupIdentifier: appGroupName, processRole: .appExtension))
-        let maybeAppGroupUrl = BuildConfig.appGroupURL(forBaseAppBundleId: baseAppBundleId)        
+        // 13.5 получает группу из extensionEnvironment ниже; отдельный запрос здесь
+        // не используется и валит сборку под -warnings-as-errors.
+
         guard let environment = extensionEnvironment else {
             return
         }
