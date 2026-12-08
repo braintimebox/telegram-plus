@@ -28,6 +28,29 @@ jobs:
           # on demand. Measured baseline for this step: 93-100 s.
           filter: 'blob:none'
 
+      - name: Preflight — glued source lines and conflict markers
+        run: |
+          # A merge artifact that glues two statements onto one line costs a full
+          # ~2.5 h build before Swift reports it as a parse error at the very end.
+          # Both patterns are text-level and take a second over the tree.
+          glue=$(grep -rnE --include='*.swift' 'import[[:space:]]+[A-Za-z_.]+[[:space:]]*import[[:space:]]+[A-Za-z_]' . || true)
+          markers=$(grep -rnE --include='*.swift' --include='*.m' --include='*.h' '^(<<<<<<< |>>>>>>> )' . || true)
+          status=0
+          if [ -n "$glue" ]; then
+            echo "$glue" | head -5
+            echo "::error::two 'import' statements glued onto one line"
+            status=1
+          fi
+          if [ -n "$markers" ]; then
+            echo "$markers" | head -5
+            echo "::error::unresolved merge conflict markers"
+            status=1
+          fi
+          if [ "$status" -eq 0 ]; then
+            echo "preflight ok: no glued imports, no conflict markers"
+          fi
+          exit $status
+
       - name: Set active Xcode path
         run: |
           XCODE_VERSION=$(cat versions.json | python3 -c 'import json,sys;obj=json.load(sys.stdin);print(obj["xcode"]);')

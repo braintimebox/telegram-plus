@@ -2,7 +2,8 @@ import Foundation
 import UIKit
 import MessageWidget
 import MessageWidgetStress
-import BuildConfigimport Display
+import BuildConfig
+import Display
 import SwiftSignalKit
 import TelegramCore
 import MessageWidget
