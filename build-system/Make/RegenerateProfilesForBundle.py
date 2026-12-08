@@ -27,6 +27,7 @@ Requires the fake self-signed p12 + cer (already in build-system/fake-codesignin
 """
 import argparse
 import os
+import datetime
 import plistlib
 import subprocess
 import sys
@@ -88,6 +89,23 @@ def mutate_plist(d, old, new):
             else:
                 n += mutate_plist(v, old, new)
     return n
+
+
+def refresh_validity(pl, days=730):
+    """Продлить срок фейкового профиля.
+
+    Профили из build-system/fake-codesigning — заглушки: они подписаны нашим же
+    self-signed сертификатом и нужны только для того, чтобы Bazel принял
+    provisioning profile при сборке IPA. Срок у них когда-то кончается, и тогда
+    сборка падает на «provisioning profile ExpirationDate is in the past».
+    Двигаем CreationDate/ExpirationDate вперёд от текущей даты: настоящей
+    подписи Apple здесь нет, поэтому продление ничего не обходит — оно просто не
+    даёт заглушке истечь.
+    """
+    now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+    pl["CreationDate"] = now - datetime.timedelta(days=1)
+    pl["ExpirationDate"] = now + datetime.timedelta(days=days)
+    return pl
 
 
 def resign_cms(plist_bytes, keychain_name, signing_identity, dest):
@@ -153,6 +171,8 @@ def main():
                 print("{}: no {} refs -> re-signing unchanged".format(fname, args.old_bundle))
             else:
                 print("{}: replaced {} ref(s) {} -> {}".format(fname, n, args.old_bundle, args.new_bundle))
+            refresh_validity(pl)
+            print("{}: ExpirationDate -> {}".format(fname, pl["ExpirationDate"].date()))
             resign_cms(plistlib.dumps(pl), kh, signing_identity, fpath)
             total += 1
         print("Done. Resigned {} profile(s) for bundle {}".format(total, args.new_bundle))
