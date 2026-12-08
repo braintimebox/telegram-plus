@@ -47,7 +47,6 @@ swift_library(
         "//submodules/TelegramUI/Components/Chat/ChatInputDictation",
         "//submodules/TelegramUI/Components/Chat/ChatInputDictationEngine",
         "//submodules/TelegramUI/Components/Chat/ChatMessageLocalTranscription",
-        "//submodules/BuildConfig:BuildConfig",
     ],
     visibility = [
         "//visibility:public",
