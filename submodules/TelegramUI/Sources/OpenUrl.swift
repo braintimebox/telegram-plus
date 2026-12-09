@@ -484,7 +484,7 @@ private func openCheckedExternalUrl(context: AccountContext, urlContext: OpenURL
                 }
             }
             if convertedUrl == nil, let query = parsedUrl.query, let params = QueryParameters(query) {
-            if let query = parsedUrl.query, let params = QueryParameters(query) {                switch host {
+                switch host {
                 case "localpeer":
                     if let peerIdValue = params["id"].flatMap(Int64.init), let accountId = params["accountId"].flatMap(Int64.init) {
                         let peerId = EnginePeer.Id(peerIdValue)
