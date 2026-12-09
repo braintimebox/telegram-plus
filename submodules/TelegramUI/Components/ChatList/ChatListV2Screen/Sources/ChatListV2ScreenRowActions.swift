@@ -87,7 +87,13 @@ extension ChatListV2Screen {
                         scrollToEndIfExists = true
                     }
                     
-                    var openAsInlineForum = true
+                    // Telegram Plus: a forum is never opened in the inline layout. Inline mode
+                    // keeps the chat list as a 72pt column on the left and its folder strip on
+                    // top of the forum's topics — the two strips the user asked to remove. The
+                    // forum opens as a regular pushed screen instead; the folder list itself
+                    // keeps working on the chat list. Mirrors the same change in
+                    // ChatListController.swift for the legacy (v1) list.
+                    var openAsInlineForum = false
                     
                     if case let .channel(channel) = peer, channel.flags.contains(.isMonoforum) {
                         openAsInlineForum = false
