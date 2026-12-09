@@ -11,6 +11,13 @@ import ChatListUI
 // forum's title as its secondary content. A swipe right or the back button closes it.
 extension ChatListV2Screen {
     public func setInlineChatList(location: ChatListControllerLocation?, animated: Bool = true) {
+        // Telegram Plus: a forum never opens inline — the inline layout is what puts the 72 pt
+        // avatars column on the left and the folder strip above the forum's topics. Guarding the
+        // screen itself, not only the row action that asks for it, makes the layout unreachable
+        // from every call site, present or future.
+        if let location, case .forum = location {
+            return
+        }
         if let location {
             let presentationData = self.presentationData
             let data = ChatListV2PageData(context: self.context, location: location, filter: nil, presentationData: ChatListPresentationData(theme: presentationData.theme, fontSize: presentationData.listsFontSize, strings: presentationData.strings, dateTimeFormat: presentationData.dateTimeFormat, nameSortOrder: presentationData.nameSortOrder, nameDisplayOrder: presentationData.nameDisplayOrder, disableAnimations: true), isSideList: false)

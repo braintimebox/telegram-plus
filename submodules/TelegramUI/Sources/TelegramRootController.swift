@@ -228,6 +228,10 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         contactsController.switchToChatsController = {  [weak self] in
             self?.openChatsController(activateSearch: false)
         }
+        // Telegram Plus: the dock order the owner asked for — Chats · Calls · News · Settings.
+        // Chats goes first so it is both the leftmost tab and the default one; Contacts shares the
+        // same slot upstream and only appears when News is off.
+        controllers.append(chatListController)
         if !showNewsTab {
             controllers.append(contactsController)
         }
@@ -238,7 +242,6 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         if showNewsTab {
             controllers.append(newsController)
         }
-        controllers.append(chatListController)
         
         var restoreSettignsController: (ViewController & SettingsController)?
         if let sharedContext = self.context.sharedContext as? SharedAccountContextImpl {
@@ -286,6 +289,8 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             return
         }
         var controllers: [ViewController] = []
+        // Telegram Plus: same order as `addRootControllers` — Chats · Calls · News · Settings.
+        controllers.append(self.chatListController!)
         if !showNewsTab {
             controllers.append(self.contactsController!)
         }
@@ -295,7 +300,6 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         if showNewsTab, let newsController = self.newsController {
             controllers.append(newsController)
         }
-        controllers.append(self.chatListController!)
         controllers.append(self.accountSettingsController!)
 
         // A removed selected tab would otherwise fall back to index 0 (Contacts): select Chats instead.

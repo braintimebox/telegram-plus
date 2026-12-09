@@ -3656,6 +3656,11 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
     }
     
     public func setInlineChatList(location: ChatListControllerLocation?, animated: Bool = true) {
+        // Telegram Plus: same guard as the v2 screen — a forum must never take the inline layout,
+        // which is what produces the 72 pt list column on the left and the folder strip on top.
+        if let location, case .forum = location {
+            return
+        }
         if let location {
             let inlineNode = self.chatListDisplayNode.makeInlineChatList(location: location)
             let pendingSecondaryContext = ChatListLocationContext(
