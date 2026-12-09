@@ -35,6 +35,12 @@ jobs:
           # Both patterns are text-level and take a second over the tree.
           glue=$(grep -rnE --include='*.swift' 'import[[:space:]]+[A-Za-z_.]+[[:space:]]*import[[:space:]]+[A-Za-z_]' . || true)
           markers=$(grep -rnE --include='*.swift' --include='*.m' --include='*.h' '^(<<<<<<< |>>>>>>> )' . || true)
+          # Deprecations are promoted to errors in this build. Both spellings below
+          # cost a full ~3 h run before Swift named them:
+          #   'detectPatterns(for:completionHandler:)' was deprecated in iOS 15.0
+          #   'windows' was deprecated in iOS 15.0
+          deprecated=$(grep -rnE --include='*.swift' 'detectPatterns\(for:[^)]*completionHandler|UIApplication\.shared\.windows' . \
+            | grep -v '/Tests/' | grep -vE ':[0-9]+:[[:space:]]*//' || true)
           status=0
           if [ -n "$glue" ]; then
             echo "$glue" | head -5
@@ -44,6 +50,11 @@ jobs:
           if [ -n "$markers" ]; then
             echo "$markers" | head -5
             echo "::error::unresolved merge conflict markers"
+            status=1
+          fi
+          if [ -n "$deprecated" ]; then
+            echo "$deprecated" | head -5
+            echo "::error::API deprecated in the minimum supported iOS (warnings are errors here)"
             status=1
           fi
           if [ "$status" -eq 0 ]; then

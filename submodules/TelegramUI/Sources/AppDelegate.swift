@@ -2394,19 +2394,15 @@ extension Bundle {
     ]
     
     private func checkClipboardForSupportedLink() {
-        if #available(iOS 14.0, *) {
-            // detectPatterns не показывает системный баннер вставки — читаем буфер
-            // только если система сама подтвердила, что там ссылка.
-            UIPasteboard.general.detectPatterns(for: [.probableWebURL], completionHandler: { [weak self] result in
-                guard case .success(let patterns) = result, !patterns.isEmpty else {
-                    return
-                }
-                DispatchQueue.main.async {
-                    self?.readClipboardLinkAndPrompt()
-                }
-            })
-        } else {
-            self.readClipboardLinkAndPrompt()
+        // iOS 15+: detectedPatterns inspects metadata only and shows no paste banner.
+        // The legacy completion-handler flavour is deprecated and this build promotes
+        // deprecations to errors, so the async variant with key paths is used.
+        Task { @MainActor [weak self] in
+            let patterns = (try? await UIPasteboard.general.detectedPatterns(for: [\.probableWebURL])) ?? []
+            guard !patterns.isEmpty else {
+                return
+            }
+            self?.readClipboardLinkAndPrompt()
         }
     }
     
@@ -2437,7 +2433,11 @@ extension Bundle {
     }
     
     private func presentClipboardLinkPrompt(for url: URL) {
-        let windows = UIApplication.shared.windows
+        // UIApplication.shared.windows is deprecated since iOS 15; the scene's own
+        // windows are the supported way to find the key window.
+        let windows = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
         guard let window = windows.first(where: { $0.isKeyWindow }) ?? windows.first,
               var topController = window.rootViewController else {
             return
