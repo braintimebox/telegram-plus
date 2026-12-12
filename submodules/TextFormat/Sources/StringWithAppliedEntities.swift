@@ -440,6 +440,12 @@ public func stringWithAppliedEntities(_ text: String, entities: [MessageTextEnti
                 if nsString == nil {
                     nsString = string.string as NSString
                 }
+                // The tap handler copies a code block from the value of this attribute
+                // (`ChatMessageTextBubbleContentNode.tapActionAtPoint`, `.copy(pre)`). It has
+                // never been set here, so the block fell through to the blockquote branch, whose
+                // substring comes from the layout's effective range — a run that can start after
+                // the block's first line, so the copied text lost its head.
+                string.addAttribute(NSAttributedString.Key(rawValue: TelegramTextAttributes.Pre), value: nsString!.substring(with: range), range: range)
                 if let codeBlockTitleColor, let codeBlockAccentColor, let codeBlockBackgroundColor {
                     var title: NSAttributedString?
                     if let language, !language.isEmpty {
