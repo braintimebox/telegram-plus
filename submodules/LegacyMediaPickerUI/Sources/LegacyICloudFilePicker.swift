@@ -105,6 +105,14 @@ private final class LegacyICloudFileController: LegacyController, UIDocumentPick
     
     func pickerDidDisappear() {
         self.pickerPresentation.pickerDidDisappear()
+        
+        // On recent iOS versions the picker's view disappears before its delegate reports the pick.
+        // The host stays until the outcome arrives: dismissing it here tore the delegate down and the
+        // picked file was never handed over ("Open" did nothing, build 3774-3780 fix, lost in the 13.5
+        // port). A disappearance with no outcome at all is treated as a cancel after a short grace.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            self?.finish(urls: [])
+        }
     }
     
     private func cancelIfPickerLost(reason: String) {
@@ -114,21 +122,24 @@ private final class LegacyICloudFileController: LegacyController, UIDocumentPick
         }
     }
     
-    private func finish(urls: [URL]) {
+    func finish(urls: [URL]) {
         if self.pickerPresentation.finish() {
             self.completion(urls)
         }
     }
     
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        Logger.shared.log("FilePicker", "delegate: cancelled")
         self.finish(urls: [])
     }
     
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        Logger.shared.log("FilePicker", "delegate: didPickDocumentsAt count=\(urls.count)")
         self.finish(urls: urls)
     }
     
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentAt url: URL) {
+        Logger.shared.log("FilePicker", "delegate: didPickDocumentAt \(url.lastPathComponent)")
         self.finish(urls: [url])
     }
 }
@@ -137,18 +148,6 @@ public enum LegacyICloudFilePickerMode {
     case `default`
     case `import`
     case `export`
-    
-    /// iOS 14 replaced `UIDocumentPickerMode` with an `asCopy` flag on the opening/exporting
-    /// initializers: the old `.open` is `asCopy: false`, while `.import` and `.exportToService`
-    /// are both `asCopy: true`.
-    var asCopy: Bool {
-        switch self {
-        case .default:
-            return false
-        case .import, .export:
-            return true
-        }
-    }
 }
 
 public func legacyICloudFilePicker(theme: PresentationTheme, mode: LegacyICloudFilePickerMode = .default, hasMultiselection: Bool = false, url: URL? = nil, documentTypes: [String] = ["public.item"], forceDarkTheme: Bool = false, dismissed: @escaping () -> Void = {}, completion: @escaping ([URL]) -> Void) -> ViewController {
@@ -168,26 +167,42 @@ public func legacyICloudFilePicker(theme: PresentationTheme, mode: LegacyICloudF
         // dropping them would silently make those files unselectable, and dropping all of them would
         // silently widen the picker to every file.
         let contentTypes = documentTypes.map { UTType($0) ?? UTType(importedAs: $0) }
-        controller = DocumentPickerViewController(forOpeningContentTypes: contentTypes, asCopy: mode.asCopy)
+        // Telegram Plus: in-place `.open` semantics (asCopy: false) together with allowsMultipleSelection
+        // left the sheet's "Open" button doing nothing at all: no delegate callback, therefore nothing
+        // to attach and no error to show. Every caller of this picker copies the file anyway
+        // (attachment, theme, sound, audio), so copy semantics are both correct and the well-trodden
+        // path: the file lands in the app's own container, no security-scoped bookmark and no iCloud
+        // download dance in between.
+        controller = DocumentPickerViewController(forOpeningContentTypes: contentTypes, asCopy: true)
     }
     controller.forceDarkTheme = forceDarkTheme || theme.overallDarkAppearance
     controller.didDisappear = { [weak legacyController] in
         legacyController?.pickerDidDisappear()
-        dismissImpl?()
     }
     controller.delegate = legacyController
     if #available(iOSApplicationExtension 11.0, iOS 11.0, *), hasMultiselection {
         controller.allowsMultipleSelection = true
     }
     
+    var presentationRetries = 0
     legacyController.presentationCompleted = { [weak legacyController] in
         if let legacyController = legacyController {
             if let window = legacyController.view.window {
+                Logger.shared.log("FilePicker", "present: window ok, key=\(window.isKeyWindow)")
                 controller.popoverPresentationController?.sourceView = window
                 controller.popoverPresentationController?.sourceRect = CGRect(origin: CGPoint(x: window.bounds.width / 2.0, y: window.bounds.size.height - 1.0), size: CGSize(width: 1.0, height: 1.0))
                 window.rootViewController?.present(controller, animated: true)
                 legacyController.presentationCompleted = nil
                 legacyController.pickerPresentationRequested(controller)
+            } else if presentationRetries < 5 {
+                presentationRetries += 1
+                Logger.shared.log("FilePicker", "present: window is nil, retry \(presentationRetries)")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak legacyController] in
+                    legacyController?.presentationCompleted?()
+                }
+            } else {
+                Logger.shared.log("FilePicker", "present: window is nil, giving up")
+                legacyController.finish(urls: [])
             }
         }
     }
