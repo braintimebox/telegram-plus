@@ -253,7 +253,18 @@ jobs:
           fi
 
           if gh release view "$TAG" > /dev/null 2>&1; then
+            # The tag is keyed only by build number, and the 13.5 line restarted
+            # the count beside the old 12.9.2 releases (build-3744 was one of
+            # theirs): uploading into it left a 13.5 IPA under a "12.9.2" title.
+            # Refuse to reuse a release that belongs to another commit, and keep
+            # the title/notes in sync when re-publishing the same commit.
+            EXISTING_SHA="$(gh release view "$TAG" --json body -q .body | grep -oE '[0-9a-f]{40}' | head -1 || true)"
+            if [ -n "$EXISTING_SHA" ] && [ "$EXISTING_SHA" != "$GITHUB_SHA" ]; then
+              echo "ERROR: $TAG already holds commit $EXISTING_SHA, not $GITHUB_SHA ($TITLE) — bump build_number_offset" >&2
+              exit 1
+            fi
             gh release upload "$TAG" "${FILES[@]}" --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES"
           else
             gh release create "$TAG" "${FILES[@]}" --title "$TITLE" --notes "$NOTES"
           fi
