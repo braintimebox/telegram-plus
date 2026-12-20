@@ -844,6 +844,12 @@ extension Bundle {
         // copy the user opens in Files has to show what is happening right now.
         // A launch-only snapshot is useless for exactly the case it exists for —
         // a tap that produced no visible reaction leaves no trace in it.
+        // Telegram Plus: rewriting the whole log set every 5 seconds cost the app
+        // over 1 GB of disk writes a day (RunningBoard disk-writes event, bug_type 145:
+        // 1073.74 MB in 7 hours against a 12.43 KB/s limit). The copy is now made
+        // only for files that changed since the previous pass, and the pass runs
+        // every 30 seconds. A diagnostics read still sees the current log.
+        var mirroredLogState: [String: (size: Int, modified: Date)] = [:]
         func mirrorTelegramPlusLogs() {
             let _ = Logger.shared.collectLogs().startStandalone(next: { logs in
                 guard let documentsPath = NSSearchPathForDirectoriesInDomains(.documentDirectory, .userDomainMask, true).first else {
@@ -863,14 +869,21 @@ extension Bundle {
                 let _ = try? info.write(toFile: diagnosticsPath + "/diagnostics-info.txt", atomically: true, encoding: .utf8)
 
                 for (name, path) in logs {
+                    let attributes = try? FileManager.default.attributesOfItem(atPath: path)
+                    let size = (attributes?[.size] as? NSNumber)?.intValue ?? 0
+                    let modified = attributes?[.modificationDate] as? Date ?? Date.distantPast
+                    if let previous = mirroredLogState[name], previous.size == size, previous.modified == modified {
+                        continue
+                    }
                     let destination = diagnosticsPath + "/" + name
                     let _ = try? FileManager.default.removeItem(atPath: destination)
                     let _ = try? FileManager.default.copyItem(atPath: path, toPath: destination)
+                    mirroredLogState[name] = (size, modified)
                 }
             })
         }
         mirrorTelegramPlusLogs()
-        let _ = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true, block: { _ in
+        let _ = Timer.scheduledTimer(withTimeInterval: 30.0, repeats: true, block: { _ in
             mirrorTelegramPlusLogs()
         })
 
