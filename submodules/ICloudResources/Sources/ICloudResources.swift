@@ -279,13 +279,17 @@ public func iCloudFileDescription(_ url: URL) -> Signal<ICloudFileDescription?, 
 
 private final class ICloudFileResourceCopyItem: EngineRawMediaResourceDataFetchCopyLocalItem {
     private let url: URL
+    private let didAccess: Bool
     
-    init(url: URL) {
+    init(url: URL, didAccess: Bool) {
         self.url = url
+        self.didAccess = didAccess
     }
     
     deinit {
-        self.url.stopAccessingSecurityScopedResource()
+        if self.didAccess {
+            self.url.stopAccessingSecurityScopedResource()
+        }
     }
     
     func copyTo(url: URL) -> Bool {
@@ -310,6 +314,7 @@ public func fetchICloudFileResource(resource: ICloudFileResource) -> Signal<Engi
         
         var bookmarkDataIsStale = false
         guard let url = try? URL(resolvingBookmarkData: urlData, bookmarkDataIsStale: &bookmarkDataIsStale) else {
+            Logger.shared.log("FilePicker", "fetch: bookmark resolve failed (\(resource.urlData.count) chars)")
             subscriber.putCompletion()
             return EmptyDisposable
         }
@@ -324,10 +329,14 @@ public func fetchICloudFileResource(resource: ICloudFileResource) -> Signal<Engi
             }
         }
         
-        guard url.startAccessingSecurityScopedResource() else {
-            Logger.shared.log("FilePicker", "fetch: security scope denied for \(url.lastPathComponent)")
-            subscriber.putCompletion()
-            return EmptyDisposable
+        // Telegram Plus: a file picked with asCopy: true lives in the app's own
+        // container, where startAccessingSecurityScopedResource() returns false.
+        // Treating that as a refusal aborted the fetch, so the message sat on its
+        // upload progress forever ("грузит и не отправляет", build 3742). The scope
+        // is only needed for a URL that points outside the app's container.
+        let didAccess = url.startAccessingSecurityScopedResource()
+        if !didAccess {
+            Logger.shared.log("FilePicker", "fetch: no security scope needed for \(url.lastPathComponent), reading in place")
         }
         
         let complete = {
@@ -350,7 +359,7 @@ public func fetchICloudFileResource(resource: ICloudFileResource) -> Signal<Engi
                     subscriber.putNext(.moveTempFile(file: tempFile))
                 }
             } else {
-                subscriber.putNext(.copyLocalItem(ICloudFileResourceCopyItem(url: url)))
+                subscriber.putNext(.copyLocalItem(ICloudFileResourceCopyItem(url: url, didAccess: didAccess)))
             }
             subscriber.putCompletion()
         }

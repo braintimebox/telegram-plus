@@ -504,9 +504,12 @@ public func presentCustomNotificationSoundFilePicker(context: AccountContext, co
             return
         }
         
-        if !url.startAccessingSecurityScopedResource() {
-            Logger.shared.log("NotificationSoundSelection", "startAccessingSecurityScopedResource failed")
-            return
+        // Telegram Plus: with asCopy: true the picker hands over the app's own copy,
+        // where startAccessingSecurityScopedResource() returns false; refusing it
+        // made a chosen sound do nothing. The scope is only needed outside the container.
+        let didAccess = url.startAccessingSecurityScopedResource()
+        if !didAccess {
+            Logger.shared.log("NotificationSoundSelection", "security scope not held for \(url.lastPathComponent), reading in place")
         }
         
         let coordinator = NSFileCoordinator(filePresenter: nil)
