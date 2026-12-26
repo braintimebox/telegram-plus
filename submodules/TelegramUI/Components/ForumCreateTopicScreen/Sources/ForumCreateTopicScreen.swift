@@ -465,7 +465,11 @@ private final class ForumCreateTopicScreenComponent: CombinedComponent {
         private let openPremium: () -> Void
         
         var emojiContent: EmojiPagerContentComponent?
+        private var baseEmojiContent: EmojiPagerContentComponent?
         private let emojiContentDisposable = MetaDisposable()
+        private let emojiSearchDisposable = MetaDisposable()
+        private var emojiSearchTokens: Set<String>?
+        private var emojiSearchVersion: Int = 0
         
         private var isPremiumDisposable: Disposable?
         
@@ -524,8 +528,8 @@ private final class ForumCreateTopicScreenComponent: CombinedComponent {
                     topicColor: self.iconColor
                 )
             |> deliverOnMainQueue).start(next: { [weak self] content in
-                self?.emojiContent = content
-                self?.updated(transition: .immediate)
+                self?.baseEmojiContent = content
+                self?.applyEmojiContent()
             }))
             
             self.isPremiumDisposable = (context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
@@ -555,6 +559,7 @@ private final class ForumCreateTopicScreenComponent: CombinedComponent {
         
         deinit {
             self.emojiContentDisposable.dispose()
+            self.emojiSearchDisposable.dispose()
             self.defaultIconFilesDisposable?.dispose()
             self.isPremiumDisposable?.dispose()
         }
@@ -590,11 +595,121 @@ private final class ForumCreateTopicScreenComponent: CombinedComponent {
                     topicColor: self.iconColor
                 )
             |> deliverOnMainQueue).start(next: { [weak self] content in
-                self?.emojiContent = content
-                self?.updated(transition: .immediate)
+                self?.baseEmojiContent = content
+                self?.applyEmojiContent()
                 
                 self?.ready.set(.single(true))
             }))
+        }
+        
+        private func applyEmojiContent() {
+            guard let baseEmojiContent = self.baseEmojiContent else {
+                return
+            }
+            if let tokens = self.emojiSearchTokens, !tokens.isEmpty {
+                self.emojiContent = self.makeSearchedEmojiContent(base: baseEmojiContent, tokens: tokens)
+            } else {
+                self.emojiContent = baseEmojiContent
+            }
+            self.updated(transition: .immediate)
+        }
+        
+        private func makeSearchedEmojiContent(base: EmojiPagerContentComponent, tokens: Set<String>) -> EmojiPagerContentComponent {
+            var resultGroups: [EmojiPagerContentComponent.ItemGroup] = []
+            for group in base.contentItemGroups {
+                var items: [EmojiPagerContentComponent.Item] = []
+                for item in group.items {
+                    guard let itemFile = item.itemFile else {
+                        continue
+                    }
+                    if let alt = itemFile.customEmojiAlt, !alt.isEmpty, tokens.contains(alt.lowercased()) {
+                        items.append(item)
+                    }
+                }
+                if !items.isEmpty {
+                    resultGroups.append(EmojiPagerContentComponent.ItemGroup(
+                        supergroupId: group.supergroupId,
+                        groupId: group.groupId,
+                        title: group.title,
+                        subtitle: group.subtitle,
+                        badge: group.badge,
+                        actionButtonTitle: nil,
+                        isFeatured: group.isFeatured,
+                        isPremiumLocked: group.isPremiumLocked,
+                        isEmbedded: group.isEmbedded,
+                        hasClear: group.hasClear,
+                        hasEdit: group.hasEdit,
+                        collapsedLineCount: group.collapsedLineCount,
+                        displayPremiumBadges: group.displayPremiumBadges,
+                        headerItem: group.headerItem,
+                        fillWithLoadingPlaceholders: false,
+                        items: items
+                    ))
+                }
+            }
+            self.emojiSearchVersion += 1
+            var emptySearchResults: EmojiPagerContentComponent.EmptySearchResults?
+            if resultGroups.isEmpty {
+                emptySearchResults = EmojiPagerContentComponent.EmptySearchResults(
+                    text: self.context.sharedContext.currentPresentationData.with({ $0 }).strings.EmojiSearch_SearchEmojiEmptyResult,
+                    iconFile: nil
+                )
+            }
+            return base.withUpdatedItemGroups(
+                panelItemGroups: base.panelItemGroups,
+                contentItemGroups: resultGroups,
+                itemContentUniqueId: EmojiPagerContentComponent.ContentId(id: "topicIconSearch", version: self.emojiSearchVersion),
+                emptySearchResults: emptySearchResults,
+                searchState: .empty(hasResults: !resultGroups.isEmpty)
+            )
+        }
+        
+        func updateSearchQuery(_ query: EmojiPagerContentComponent.SearchQuery?) {
+            switch query {
+            case .none:
+                self.emojiSearchDisposable.set(nil)
+                self.emojiSearchTokens = nil
+                self.applyEmojiContent()
+            case let .text(rawQuery, languageCode):
+                let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                if query.isEmpty {
+                    self.emojiSearchDisposable.set(nil)
+                    self.emojiSearchTokens = nil
+                    self.applyEmojiContent()
+                    return
+                }
+                let context = self.context
+                var signal = context.engine.stickers.searchEmojiKeywords(inputLanguageCode: languageCode, query: query, completeMatch: false)
+                if !languageCode.lowercased().hasPrefix("en") {
+                    signal = signal
+                    |> mapToSignal { keywords in
+                        return .single(keywords)
+                        |> then(
+                            context.engine.stickers.searchEmojiKeywords(inputLanguageCode: "en-US", query: query, completeMatch: query.count < 3)
+                            |> map { englishKeywords in
+                                return keywords + englishKeywords
+                            }
+                        )
+                    }
+                }
+                self.emojiSearchDisposable.set((signal
+                |> deliverOnMainQueue).start(next: { [weak self] keywords in
+                    guard let self else {
+                        return
+                    }
+                    var tokens = Set<String>()
+                    tokens.insert(query.lowercased())
+                    for keyword in keywords {
+                        for emoticon in keyword.emoticons {
+                            tokens.insert(emoticon.lowercased())
+                        }
+                    }
+                    self.emojiSearchTokens = tokens
+                    self.applyEmojiContent()
+                }))
+            case .category:
+                break
+            }
         }
         
         func switchIcon() {
@@ -937,7 +1052,8 @@ private final class ForumCreateTopicScreenComponent: CombinedComponent {
                         },
                         requestUpdate: { _ in
                         },
-                        updateSearchQuery: { _ in
+                        updateSearchQuery: { [weak state] query in
+                            state?.updateSearchQuery(query)
                         },
                         updateScrollingToItemGroup: {
                         },
