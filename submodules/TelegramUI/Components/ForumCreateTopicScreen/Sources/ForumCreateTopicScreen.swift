@@ -749,7 +749,7 @@ private final class ForumCreateTopicScreenComponent: CombinedComponent {
                     let normQuery = query.lowercased()
                     var scored: [(rank: Int, item: EmojiPagerContentComponent.Item)] = []
                     var seen = Set<EngineMedia.Id>()
-                    func emojiItem(_ file: TelegramMediaFile) -> EmojiPagerContentComponent.Item {
+                    func emojiItem(_ file: TelegramMediaFile.Accessor) -> EmojiPagerContentComponent.Item {
                         let animationData = EntityKeyboardAnimationData(file: file)
                         return EmojiPagerContentComponent.Item(
                             animationData: animationData,
@@ -760,7 +760,7 @@ private final class ForumCreateTopicScreenComponent: CombinedComponent {
                             tintMode: animationData.isTemplate ? .primary : .none
                         )
                     }
-                    func addFile(_ file: TelegramMediaFile, rank: Int?) {
+                    func addFile(_ file: TelegramMediaFile.Accessor, rank: Int?) {
                         guard let rank, seen.insert(file.fileId).inserted else {
                             return
                         }
@@ -808,7 +808,7 @@ private final class ForumCreateTopicScreenComponent: CombinedComponent {
                         guard file.isCustomEmoji, !file.isPremiumEmoji || hasPremium else {
                             continue
                         }
-                        addFile(file, rank: base_rank + index)
+                        addFile(TelegramMediaFile.Accessor(file), rank: base_rank + index)
                     }
                     scored.sort { lhs, rhs in
                         return lhs.rank < rhs.rank
