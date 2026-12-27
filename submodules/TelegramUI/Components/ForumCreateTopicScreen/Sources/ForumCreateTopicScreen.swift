@@ -749,11 +749,6 @@ private final class ForumCreateTopicScreenComponent: CombinedComponent {
                     let normQuery = query.lowercased()
                     var scored: [(rank: Int, item: EmojiPagerContentComponent.Item)] = []
                     var seen = Set<EngineMedia.Id>()
-                    func addItem(_ item: EmojiPagerContentComponent.Item, file: TelegramMediaFile, rank: Int?) {
-                        if let rank, seen.insert(file.fileId).inserted {
-                            scored.append((rank: rank, item: item))
-                        }
-                    }
                     func emojiItem(_ file: TelegramMediaFile) -> EmojiPagerContentComponent.Item {
                         let animationData = EntityKeyboardAnimationData(file: file)
                         return EmojiPagerContentComponent.Item(
@@ -764,6 +759,12 @@ private final class ForumCreateTopicScreenComponent: CombinedComponent {
                             icon: .none,
                             tintMode: animationData.isTemplate ? .primary : .none
                         )
+                    }
+                    func addFile(_ file: TelegramMediaFile, rank: Int?) {
+                        guard let rank, seen.insert(file.fileId).inserted else {
+                            return
+                        }
+                        scored.append((rank: rank, item: emojiItem(file)))
                     }
                     func rankOf(_ alt: String) -> Int? {
                         let altLower = alt.lowercased()
@@ -779,10 +780,12 @@ private final class ForumCreateTopicScreenComponent: CombinedComponent {
                     // 1. Icons of the topic set itself whose symbol is a word's emoji.
                     for group in base.contentItemGroups {
                         for item in group.items {
-                            guard let file = item.itemFile, let alt = file.customEmojiAlt, !alt.isEmpty else {
+                            guard let itemFile = item.itemFile, let alt = itemFile.customEmojiAlt, !alt.isEmpty else {
                                 continue
                             }
-                            addItem(item, file: file, rank: rankOf(alt))
+                            if let rank = rankOf(alt), seen.insert(itemFile.fileId).inserted {
+                                scored.append((rank: rank, item: item))
+                            }
                         }
                     }
                     // 2. Custom emoji from all emoji packs whose symbol is a word's emoji.
@@ -797,7 +800,7 @@ private final class ForumCreateTopicScreenComponent: CombinedComponent {
                         guard let alt = file.customEmojiAlt, !alt.isEmpty else {
                             continue
                         }
-                        addItem(emojiItem(file), file: file, rank: rankOf(alt))
+                        addFile(file, rank: rankOf(alt))
                     }
                     // 3. Emoji the server finds for the word itself (covers words the dictionary lacks).
                     let base_rank = 100000
@@ -805,7 +808,7 @@ private final class ForumCreateTopicScreenComponent: CombinedComponent {
                         guard file.isCustomEmoji, !file.isPremiumEmoji || hasPremium else {
                             continue
                         }
-                        addItem(emojiItem(file), file: file, rank: base_rank + index)
+                        addFile(file, rank: base_rank + index)
                     }
                     scored.sort { lhs, rhs in
                         return lhs.rank < rhs.rank
