@@ -727,94 +727,109 @@ private final class ForumCreateTopicScreenComponent: CombinedComponent {
                     return user.isPremium
                 }
                 |> distinctUntilChanged
-                let resultSignal = keywordSignal
-                |> mapToSignal { keywords -> Signal<[EmojiPagerContentComponent.ItemGroup], NoError> in
-                    return combineLatest(
-                        context.account.postbox.itemCollectionsView(orderedItemListCollectionIds: [], namespaces: [Namespaces.ItemCollection.CloudEmojiPacks], aroundIndex: nil, count: 10000000),
-                        hasPremium
-                    )
-                    |> take(1)
-                    |> map { view, hasPremium -> [EmojiPagerContentComponent.ItemGroup] in
-                        var orderByEmoticon: [String: Int] = [:]
-                        var nextOrder = 0
-                        for keyword in keywords {
-                            for emoticon in keyword.emoticons {
-                                let stripped = emoticon.replacingOccurrences(of: "\u{FE0F}", with: "")
-                                for key in [emoticon, stripped] where orderByEmoticon[key] == nil {
-                                    orderByEmoticon[key] = nextOrder
-                                }
-                                nextOrder += 1
-                            }
-                        }
-                        let normQuery = query.lowercased()
-                        var scored: [(rank: Int, item: EmojiPagerContentComponent.Item)] = []
-                        var seen = Set<EngineMedia.Id>()
-                        for entry in view.entries {
-                            guard let packItem = entry.item as? StickerPackItem else {
-                                continue
-                            }
-                            let file = packItem.file
-                            guard file.isCustomEmoji, !file.isPremiumEmoji || hasPremium else {
-                                continue
-                            }
-                            guard let alt = file.customEmojiAlt, !alt.isEmpty else {
-                                continue
-                            }
-                            let altLower = alt.lowercased()
-                            let altKey = altLower.replacingOccurrences(of: "\u{FE0F}", with: "")
-                            var rank: Int?
-                            if altLower == normQuery || altKey == normQuery {
-                                rank = 0
-                            } else if let order = orderByEmoticon[altLower] ?? orderByEmoticon[altKey] {
-                                rank = order + 1
-                            }
-                            guard let rank else {
-                                continue
-                            }
-                            if seen.insert(file.fileId).inserted {
-                                let animationData = EntityKeyboardAnimationData(file: file)
-                                let item = EmojiPagerContentComponent.Item(
-                                    animationData: animationData,
-                                    content: .animation(animationData),
-                                    itemFile: file,
-                                    subgroupId: nil,
-                                    icon: .none,
-                                    tintMode: animationData.isTemplate ? .primary : .none
-                                )
-                                scored.append((rank: rank, item: item))
-                            }
-                        }
-                        scored.sort { lhs, rhs in
-                            return lhs.rank < rhs.rank
-                        }
-                        var groups: [EmojiPagerContentComponent.ItemGroup] = []
-                        if !scored.isEmpty {
-                            groups.append(EmojiPagerContentComponent.ItemGroup(
-                                supergroupId: "search",
-                                groupId: "search",
-                                title: nil,
-                                subtitle: nil,
-                                badge: nil,
-                                actionButtonTitle: nil,
-                                isFeatured: false,
-                                isPremiumLocked: false,
-                                isEmbedded: false,
-                                hasClear: false,
-                                hasEdit: false,
-                                collapsedLineCount: nil,
-                                displayPremiumBadges: false,
-                                headerItem: nil,
-                                fillWithLoadingPlaceholders: false,
-                                items: scored.map(\.item)
-                            ))
-                        }
-                        return groups
-                    }
-                }
-                self.emojiSearchDisposable.set((resultSignal
-                |> deliverOnMainQueue).start(next: { [weak self] groups in
+                let foundEmoji = context.engine.stickers.searchEmoji(query: query, emoticon: [], inputLanguageCode: languageCode)
+                let packs = context.account.postbox.itemCollectionsView(orderedItemListCollectionIds: [], namespaces: [Namespaces.ItemCollection.CloudEmojiPacks], aroundIndex: nil, count: 10000000)
+                self.emojiSearchDisposable.set((combineLatest(keywordSignal, foundEmoji, packs, hasPremium)
+                |> deliverOnMainQueue).start(next: { [weak self] keywords, foundEmojiResult, view, hasPremium in
                     guard let self, let base = self.baseEmojiContent else {
                         return
+                    }
+                    // Words → emoji symbols, from the keyword dictionary and from the server search.
+                    var orderByEmoticon: [String: Int] = [:]
+                    var nextOrder = 0
+                    for keyword in keywords {
+                        for emoticon in keyword.emoticons {
+                            let stripped = emoticon.replacingOccurrences(of: "\u{FE0F}", with: "")
+                            for key in [emoticon, stripped] where orderByEmoticon[key] == nil {
+                                orderByEmoticon[key] = nextOrder
+                            }
+                            nextOrder += 1
+                        }
+                    }
+                    let normQuery = query.lowercased()
+                    var scored: [(rank: Int, item: EmojiPagerContentComponent.Item)] = []
+                    var seen = Set<EngineMedia.Id>()
+                    func addItem(_ item: EmojiPagerContentComponent.Item, file: TelegramMediaFile, rank: Int?) {
+                        if let rank, seen.insert(file.fileId).inserted {
+                            scored.append((rank: rank, item: item))
+                        }
+                    }
+                    func emojiItem(_ file: TelegramMediaFile) -> EmojiPagerContentComponent.Item {
+                        let animationData = EntityKeyboardAnimationData(file: file)
+                        return EmojiPagerContentComponent.Item(
+                            animationData: animationData,
+                            content: .animation(animationData),
+                            itemFile: file,
+                            subgroupId: nil,
+                            icon: .none,
+                            tintMode: animationData.isTemplate ? .primary : .none
+                        )
+                    }
+                    func rankOf(_ alt: String) -> Int? {
+                        let altLower = alt.lowercased()
+                        let altKey = altLower.replacingOccurrences(of: "\u{FE0F}", with: "")
+                        if altLower == normQuery || altKey == normQuery {
+                            return 0
+                        }
+                        if let order = orderByEmoticon[altLower] ?? orderByEmoticon[altKey] {
+                            return order + 1
+                        }
+                        return nil
+                    }
+                    // 1. Icons of the topic set itself whose symbol is a word's emoji.
+                    for group in base.contentItemGroups {
+                        for item in group.items {
+                            guard let file = item.itemFile, let alt = file.customEmojiAlt, !alt.isEmpty else {
+                                continue
+                            }
+                            addItem(item, file: file, rank: rankOf(alt))
+                        }
+                    }
+                    // 2. Custom emoji from all emoji packs whose symbol is a word's emoji.
+                    for entry in view.entries {
+                        guard let packItem = entry.item as? StickerPackItem else {
+                            continue
+                        }
+                        let file = packItem.file
+                        guard file.isCustomEmoji, !file.isPremiumEmoji || hasPremium else {
+                            continue
+                        }
+                        guard let alt = file.customEmojiAlt, !alt.isEmpty else {
+                            continue
+                        }
+                        addItem(emojiItem(file), file: file, rank: rankOf(alt))
+                    }
+                    // 3. Emoji the server finds for the word itself (covers words the dictionary lacks).
+                    let base_rank = 100000
+                    for (index, file) in foundEmojiResult.items.enumerated() {
+                        guard file.isCustomEmoji, !file.isPremiumEmoji || hasPremium else {
+                            continue
+                        }
+                        addItem(emojiItem(file), file: file, rank: base_rank + index)
+                    }
+                    scored.sort { lhs, rhs in
+                        return lhs.rank < rhs.rank
+                    }
+                    var groups: [EmojiPagerContentComponent.ItemGroup] = []
+                    if !scored.isEmpty {
+                        groups.append(EmojiPagerContentComponent.ItemGroup(
+                            supergroupId: "search",
+                            groupId: "search",
+                            title: nil,
+                            subtitle: nil,
+                            badge: nil,
+                            actionButtonTitle: nil,
+                            isFeatured: false,
+                            isPremiumLocked: false,
+                            isEmbedded: false,
+                            hasClear: false,
+                            hasEdit: false,
+                            collapsedLineCount: nil,
+                            displayPremiumBadges: false,
+                            headerItem: nil,
+                            fillWithLoadingPlaceholders: false,
+                            items: scored.map(\.item)
+                        ))
                     }
                     self.emojiSearchVersion += 1
                     var emptySearchResults: EmojiPagerContentComponent.EmptySearchResults?
