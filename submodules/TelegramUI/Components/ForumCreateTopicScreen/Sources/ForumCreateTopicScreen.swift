@@ -469,6 +469,8 @@ private final class ForumCreateTopicScreenComponent: CombinedComponent {
         private let emojiContentDisposable = MetaDisposable()
         private let emojiSearchDisposable = MetaDisposable()
         private var emojiSearchTokens: Set<String>?
+        private var emojiSearchQuery: String = ""
+        private var emojiSearchRanks: [String: Int] = [:]
         private var emojiSearchVersion: Int = 0
         
         private var isPremiumDisposable: Disposable?
@@ -607,45 +609,72 @@ private final class ForumCreateTopicScreenComponent: CombinedComponent {
                 return
             }
             if let tokens = self.emojiSearchTokens, !tokens.isEmpty {
-                self.emojiContent = self.makeSearchedEmojiContent(base: baseEmojiContent, tokens: tokens)
+                self.emojiContent = self.makeSearchedEmojiContent(base: baseEmojiContent, tokens: tokens, query: self.emojiSearchQuery, ranks: self.emojiSearchRanks)
             } else {
                 self.emojiContent = baseEmojiContent
             }
             self.updated(transition: .immediate)
         }
         
-        private func makeSearchedEmojiContent(base: EmojiPagerContentComponent, tokens: Set<String>) -> EmojiPagerContentComponent {
-            var resultGroups: [EmojiPagerContentComponent.ItemGroup] = []
+        private func makeSearchedEmojiContent(base: EmojiPagerContentComponent, tokens: Set<String>, query: String, ranks: [String: Int]) -> EmojiPagerContentComponent {
+            // One flat grid: no group captions in search results (asked 27.12).
+            // Rank: exact alt match first, then by position in the keyword list (shorter keyword = better).
+            let normQuery = query.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+            var scored: [(rank: Int, order: Int, item: EmojiPagerContentComponent.Item)] = []
+            var seen = Set<EngineMedia.Id>()
+            var order = 0
             for group in base.contentItemGroups {
-                var items: [EmojiPagerContentComponent.Item] = []
                 for item in group.items {
                     guard let itemFile = item.itemFile else {
                         continue
                     }
-                    if let alt = itemFile.customEmojiAlt, !alt.isEmpty, tokens.contains(alt.lowercased()) {
-                        items.append(item)
+                    guard let alt = itemFile.customEmojiAlt?.lowercased(), !alt.isEmpty else {
+                        continue
+                    }
+                    let stripped = alt.replacingOccurrences(of: "\u{FE0F}", with: "")
+                    var rank: Int?
+                    if alt == normQuery || stripped == normQuery {
+                        rank = 0
+                    } else if let r = ranks[alt] ?? ranks[stripped] {
+                        rank = r + 1
+                    }
+                    guard let rank else {
+                        continue
+                    }
+                    if tokens.contains(alt) || tokens.contains(stripped) || rank == 0 {
+                        if seen.insert(itemFile.fileId).inserted {
+                            scored.append((rank: rank, order: order, item: item))
+                            order += 1
+                        }
                     }
                 }
-                if !items.isEmpty {
-                    resultGroups.append(EmojiPagerContentComponent.ItemGroup(
-                        supergroupId: group.supergroupId,
-                        groupId: group.groupId,
-                        title: group.title,
-                        subtitle: group.subtitle,
-                        badge: group.badge,
-                        actionButtonTitle: nil,
-                        isFeatured: group.isFeatured,
-                        isPremiumLocked: group.isPremiumLocked,
-                        isEmbedded: group.isEmbedded,
-                        hasClear: group.hasClear,
-                        hasEdit: group.hasEdit,
-                        collapsedLineCount: group.collapsedLineCount,
-                        displayPremiumBadges: group.displayPremiumBadges,
-                        headerItem: group.headerItem,
-                        fillWithLoadingPlaceholders: false,
-                        items: items
-                    ))
+            }
+            scored.sort { lhs, rhs in
+                if lhs.rank != rhs.rank {
+                    return lhs.rank < rhs.rank
                 }
+                return lhs.order < rhs.order
+            }
+            var resultGroups: [EmojiPagerContentComponent.ItemGroup] = []
+            if !scored.isEmpty {
+                resultGroups.append(EmojiPagerContentComponent.ItemGroup(
+                    supergroupId: "search",
+                    groupId: "search",
+                    title: nil,
+                    subtitle: nil,
+                    badge: nil,
+                    actionButtonTitle: nil,
+                    isFeatured: false,
+                    isPremiumLocked: false,
+                    isEmbedded: false,
+                    hasClear: false,
+                    hasEdit: false,
+                    collapsedLineCount: nil,
+                    displayPremiumBadges: false,
+                    headerItem: nil,
+                    fillWithLoadingPlaceholders: false,
+                    items: scored.map(\.item)
+                ))
             }
             self.emojiSearchVersion += 1
             var emptySearchResults: EmojiPagerContentComponent.EmptySearchResults?
@@ -685,7 +714,7 @@ private final class ForumCreateTopicScreenComponent: CombinedComponent {
                     |> mapToSignal { keywords in
                         return .single(keywords)
                         |> then(
-                            context.engine.stickers.searchEmojiKeywords(inputLanguageCode: "en-US", query: query, completeMatch: query.count < 3)
+                            context.engine.stickers.searchEmojiKeywords(inputLanguageCode: "en-US", query: query, completeMatch: false)
                             |> map { englishKeywords in
                                 return keywords + englishKeywords
                             }
@@ -698,13 +727,22 @@ private final class ForumCreateTopicScreenComponent: CombinedComponent {
                         return
                     }
                     var tokens = Set<String>()
-                    tokens.insert(query.lowercased())
-                    for keyword in keywords {
+                    let normQuery = query.lowercased()
+                    tokens.insert(normQuery)
+                    var ranks: [String: Int] = [:]
+                    for (index, keyword) in keywords.enumerated() {
                         for emoticon in keyword.emoticons {
-                            tokens.insert(emoticon.lowercased())
+                            let key = emoticon.lowercased()
+                            tokens.insert(key)
+                            tokens.insert(key.replacingOccurrences(of: "\u{FE0F}", with: ""))
+                            if ranks[key] == nil {
+                                ranks[key] = index
+                            }
                         }
                     }
                     self.emojiSearchTokens = tokens
+                    self.emojiSearchQuery = normQuery
+                    self.emojiSearchRanks = ranks
                     self.applyEmojiContent()
                 }))
             case .category:
