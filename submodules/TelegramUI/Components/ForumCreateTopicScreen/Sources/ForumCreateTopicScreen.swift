@@ -697,20 +697,18 @@ private final class ForumCreateTopicScreenComponent: CombinedComponent {
             switch query {
             case .none:
                 self.emojiSearchDisposable.set(nil)
-                self.emojiSearchTokens = nil
                 self.applyEmojiContent()
             case let .text(rawQuery, languageCode):
                 let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
                 if query.isEmpty {
                     self.emojiSearchDisposable.set(nil)
-                    self.emojiSearchTokens = nil
                     self.applyEmojiContent()
                     return
                 }
                 let context = self.context
-                var signal = context.engine.stickers.searchEmojiKeywords(inputLanguageCode: languageCode, query: query, completeMatch: false)
+                var keywordSignal = context.engine.stickers.searchEmojiKeywords(inputLanguageCode: languageCode, query: query, completeMatch: false)
                 if !languageCode.lowercased().hasPrefix("en") {
-                    signal = signal
+                    keywordSignal = keywordSignal
                     |> mapToSignal { keywords in
                         return .single(keywords)
                         |> then(
@@ -721,29 +719,119 @@ private final class ForumCreateTopicScreenComponent: CombinedComponent {
                         )
                     }
                 }
-                self.emojiSearchDisposable.set((signal
-                |> deliverOnMainQueue).start(next: { [weak self] keywords in
-                    guard let self else {
-                        return
+                let hasPremium = context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
+                |> map { peer -> Bool in
+                    guard case let .user(user) = peer else {
+                        return false
                     }
-                    var tokens = Set<String>()
-                    let normQuery = query.lowercased()
-                    tokens.insert(normQuery)
-                    var ranks: [String: Int] = [:]
-                    for (index, keyword) in keywords.enumerated() {
-                        for emoticon in keyword.emoticons {
-                            let key = emoticon.lowercased()
-                            tokens.insert(key)
-                            tokens.insert(key.replacingOccurrences(of: "\u{FE0F}", with: ""))
-                            if ranks[key] == nil {
-                                ranks[key] = index
+                    return user.isPremium
+                }
+                |> distinctUntilChanged
+                let resultSignal = keywordSignal
+                |> mapToSignal { keywords -> Signal<[EmojiPagerContentComponent.ItemGroup], NoError> in
+                    return combineLatest(
+                        context.account.postbox.itemCollectionsView(orderedItemListCollectionIds: [], namespaces: [Namespaces.ItemCollection.CloudEmojiPacks], aroundIndex: nil, count: 10000000),
+                        hasPremium
+                    )
+                    |> take(1)
+                    |> map { view, hasPremium -> [EmojiPagerContentComponent.ItemGroup] in
+                        var orderByEmoticon: [String: Int] = [:]
+                        var nextOrder = 0
+                        for keyword in keywords {
+                            for emoticon in keyword.emoticons {
+                                let stripped = emoticon.replacingOccurrences(of: "\u{FE0F}", with: "")
+                                for key in [emoticon, stripped] where orderByEmoticon[key] == nil {
+                                    orderByEmoticon[key] = nextOrder
+                                }
+                                nextOrder += 1
                             }
                         }
+                        let normQuery = query.lowercased()
+                        var scored: [(rank: Int, item: EmojiPagerContentComponent.Item)] = []
+                        var seen = Set<EngineMedia.Id>()
+                        for entry in view.entries {
+                            guard let packItem = entry.item as? StickerPackItem else {
+                                continue
+                            }
+                            let file = packItem.file
+                            guard file.isCustomEmoji, !file.isPremiumEmoji || hasPremium else {
+                                continue
+                            }
+                            guard let alt = file.customEmojiAlt, !alt.isEmpty else {
+                                continue
+                            }
+                            let altLower = alt.lowercased()
+                            let altKey = altLower.replacingOccurrences(of: "\u{FE0F}", with: "")
+                            var rank: Int?
+                            if altLower == normQuery || altKey == normQuery {
+                                rank = 0
+                            } else if let order = orderByEmoticon[altLower] ?? orderByEmoticon[altKey] {
+                                rank = order + 1
+                            }
+                            guard let rank else {
+                                continue
+                            }
+                            if seen.insert(file.fileId).inserted {
+                                let animationData = EntityKeyboardAnimationData(file: file)
+                                let item = EmojiPagerContentComponent.Item(
+                                    animationData: animationData,
+                                    content: .animation(animationData),
+                                    itemFile: file,
+                                    subgroupId: nil,
+                                    icon: .none,
+                                    tintMode: animationData.isTemplate ? .primary : .none
+                                )
+                                scored.append((rank: rank, item: item))
+                            }
+                        }
+                        scored.sort { lhs, rhs in
+                            return lhs.rank < rhs.rank
+                        }
+                        var groups: [EmojiPagerContentComponent.ItemGroup] = []
+                        if !scored.isEmpty {
+                            groups.append(EmojiPagerContentComponent.ItemGroup(
+                                supergroupId: "search",
+                                groupId: "search",
+                                title: nil,
+                                subtitle: nil,
+                                badge: nil,
+                                actionButtonTitle: nil,
+                                isFeatured: false,
+                                isPremiumLocked: false,
+                                isEmbedded: false,
+                                hasClear: false,
+                                hasEdit: false,
+                                collapsedLineCount: nil,
+                                displayPremiumBadges: false,
+                                headerItem: nil,
+                                fillWithLoadingPlaceholders: false,
+                                items: scored.map(\.item)
+                            ))
+                        }
+                        return groups
                     }
-                    self.emojiSearchTokens = tokens
-                    self.emojiSearchQuery = normQuery
-                    self.emojiSearchRanks = ranks
-                    self.applyEmojiContent()
+                }
+                self.emojiSearchDisposable.set((resultSignal
+                |> deliverOnMainQueue).start(next: { [weak self] groups in
+                    guard let self, let base = self.baseEmojiContent else {
+                        return
+                    }
+                    self.emojiSearchVersion += 1
+                    var emptySearchResults: EmojiPagerContentComponent.EmptySearchResults?
+                    if groups.isEmpty {
+                        emptySearchResults = EmojiPagerContentComponent.EmptySearchResults(
+                            text: self.context.sharedContext.currentPresentationData.with({ $0 }).strings.EmojiSearch_SearchEmojiEmptyResult,
+                            iconFile: nil
+                        )
+                    }
+                    self.emojiContent = base.withUpdatedItemGroups(
+                        panelItemGroups: base.panelItemGroups,
+                        contentItemGroups: groups,
+                        itemContentUniqueId: EmojiPagerContentComponent.ContentId(id: "topicIconSearch", version: self.emojiSearchVersion),
+                        emptySearchResults: emptySearchResults,
+                        searchState: .empty(hasResults: !groups.isEmpty)
+                    )
+                    self.updated(transition: .immediate)
                 }))
             case .category:
                 break
