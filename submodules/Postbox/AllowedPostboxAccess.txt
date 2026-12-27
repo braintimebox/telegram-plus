@@ -10,7 +10,6 @@
 # Not checked: test sources (directories named `Tests` or ending in `Tests`), and Postbox and
 # TelegramCore themselves. Comments and string literals do not count. Keep the entries sorted
 # (byte order, as `LC_ALL=C sort`).
-
 Telegram/NotificationService/Sources/NotificationService.swift
 Telegram/SiriIntents/IntentHandler.swift
 Telegram/SiriIntents/IntentMessages.swift
@@ -144,6 +143,7 @@ submodules/TelegramUI/Components/EmojiTextAttachmentView/Sources/EmojiTextAttach
 submodules/TelegramUI/Components/EntityKeyboard/Sources/EmojiPagerContentSignals.swift
 submodules/TelegramUI/Components/EntityKeyboard/Sources/EmojiSearchContent.swift
 submodules/TelegramUI/Components/EntityKeyboard/Sources/InlineFileIconLayer.swift
+submodules/TelegramUI/Components/ForumCreateTopicScreen/Sources/ForumCreateTopicScreen.swift
 submodules/TelegramUI/Components/GifVideoLayer/Sources/GifVideoLayer.swift
 submodules/TelegramUI/Components/Gifts/GiftItemComponent/Sources/GiftItemComponent.swift
 submodules/TelegramUI/Components/GlobalControlPanelsContext/Sources/GlobalControlPanelsContext.swift
